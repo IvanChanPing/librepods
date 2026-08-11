@@ -84,6 +84,8 @@ android {
     productFlavors {
         create("foss") {
             dimension = "env"
+            // Published fork builds use a distinct installed identity so they can coexist with LibrePods.
+            applicationIdSuffix = ".complete"
             buildConfigField("Boolean", "PLAY_BUILD", "false")
         }
         create("coexist") {

@@ -10,6 +10,7 @@ import androidx.core.net.toUri
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
+import me.kavishdevar.librepods.BuildConfig
 
 private const val TAG = "LibrePodsHook"
 
@@ -58,7 +59,7 @@ class KotlinModule: XposedModule() {
                         return
                     }
 
-                    val remotePrefValue = getRemotePreferences("me.kavishdevar.librepods").getBoolean("vendor_id_hook", false)
+                    val remotePrefValue = getRemotePreferences(BuildConfig.APPLICATION_ID).getBoolean("vendor_id_hook", false)
                     log(Log.INFO, TAG, "sdp hook enabled (remote pref): $remotePrefValue")
                     NativeBridge.setSdpHook(remotePrefValue)
                     log(Log.INFO, TAG, "Native library loaded successfully")
@@ -98,7 +99,7 @@ class KotlinModule: XposedModule() {
                     }
 
                     val uri = iconUri.toUri()
-                    if (!uri.toString().startsWith("android.resource://me.kavishdevar.librepods")) {
+                    if (!uri.toString().startsWith("android.resource://${BuildConfig.APPLICATION_ID}")) {
                         return@intercept chain.proceed()
                     }
 

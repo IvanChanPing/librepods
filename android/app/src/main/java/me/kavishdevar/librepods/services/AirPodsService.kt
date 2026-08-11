@@ -292,8 +292,13 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         private const val AACP_INITIAL_RESPONSE_TIMEOUT_MILLIS = 12_000L
         private const val AACP_IDLE_PROBE_INTERVAL_MILLIS = 60_000L
         private const val AACP_PROBE_RESPONSE_TIMEOUT_MILLIS = 5_000L
-        private const val EXTRA_AACP_TRANSPORT_FAILURE =
-            "me.kavishdevar.librepods.extra.AACP_TRANSPORT_FAILURE"
+        private val ACTION_SET_ANC_MODE = "${BuildConfig.APPLICATION_ID}.SET_ANC_MODE"
+        private val ACTION_CONVERSATION_DETECTION = "${BuildConfig.APPLICATION_ID}.CONVO_DETECT"
+        private val ACTION_CROSS_DEVICE_ISLAND = "${BuildConfig.APPLICATION_ID}.cross_device_island"
+        private val ACTION_RECONNECT_AFTER_REVERSE =
+            "${BuildConfig.APPLICATION_ID}.RECONNECT_AFTER_REVERSE"
+        private val EXTRA_AACP_TRANSPORT_FAILURE =
+            "${BuildConfig.APPLICATION_ID}.extra.AACP_TRANSPORT_FAILURE"
         private val AACP_RECONNECT_BACKOFF_MILLIS =
             longArrayOf(750L, 1_500L, 3_000L, 5_000L, 10_000L)
 
@@ -686,7 +691,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
         externalBroadcastReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == "me.kavishdevar.librepods.SET_ANC_MODE") {
+                if (intent?.action == ACTION_SET_ANC_MODE) {
                     if (intent.hasExtra("mode")) {
                         val mode = intent.getIntExtra("mode", -1)
                         if (mode in 1..4) {
@@ -713,7 +718,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                             "Cycling ANC mode from $currentMode to $nextMode"
                         )
                     }
-                } else  if (intent?.action == "me.kavishdevar.librepods.CONVO_DETECT") {
+                } else  if (intent?.action == ACTION_CONVERSATION_DETECTION) {
                     if (intent.hasExtra("enabled")) {
                         val enabled = intent.getBooleanExtra("enabled", false)
                         aacpManager.sendControlCommand(
@@ -876,7 +881,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
         val showIslandReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == "me.kavishdevar.librepods.cross_device_island") {
+                if (intent?.action == ACTION_CROSS_DEVICE_ISLAND) {
                     showIsland(
                         this@AirPodsService,
                         batteryNotification.getBattery()
@@ -896,7 +901,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
 
         val showIslandIntentFilter = IntentFilter().apply {
-            addAction("me.kavishdevar.librepods.cross_device_island")
+            addAction(ACTION_CROSS_DEVICE_ISLAND)
             addAction(AirPodsNotifications.DISCONNECT_RECEIVERS)
         }
 
@@ -1399,7 +1404,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
             StemAction.CYCLE_NOISE_CONTROL_MODES -> {
                 Log.d("AirPodsParser", "Cycling noise control modes")
-                sendBroadcast(Intent("me.kavishdevar.librepods.SET_ANC_MODE").apply {
+                sendBroadcast(Intent(ACTION_SET_ANC_MODE).apply {
                     setPackage(packageName)
                 })
             }
@@ -2281,7 +2286,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 updatedNotificationBuilder.addAction(
                     R.drawable.ic_bluetooth, "Reconnect", PendingIntent.getService(
                         this, 0, Intent(this, AirPodsService::class.java).apply {
-                            action = "me.kavishdevar.librepods.RECONNECT_AFTER_REVERSE"
+                            action = ACTION_RECONNECT_AFTER_REVERSE
                         }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )
                 )
@@ -2402,7 +2407,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     private fun resToUri(resId: Int): Uri? {
         return try {
             Uri.Builder().scheme(ContentResolver.SCHEME_ANDROID_RESOURCE)
-                .authority("me.kavishdevar.librepods")
+                .authority(packageName)
                 .appendPath(applicationContext.resources.getResourceTypeName(resId))
                 .appendPath(applicationContext.resources.getResourceEntryName(resId)).build()
         } catch (_: Resources.NotFoundException) {
@@ -2553,7 +2558,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     device.METADATA_MANUFACTURER_NAME,
                     instance.model.manufacturer.toByteArray()
                 ) && SystemApisUtils.setMetadata(
-                    device, device.METADATA_COMPANION_APP, "me.kavishdevar.librepods".toByteArray()
+                    device, device.METADATA_COMPANION_APP, packageName.toByteArray()
                 ) && SystemApisUtils.setMetadata(
                     device,
                     device.METADATA_UNTETHERED_CASE_LOW_BATTERY_THRESHOLD,
@@ -2656,8 +2661,8 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     }
 
     val externalBroadcastFilter = IntentFilter().apply {
-        addAction("me.kavishdevar.librepods.SET_ANC_MODE")
-        addAction("me.kavishdevar.librepods.CONVO_DETECT")
+        addAction(ACTION_SET_ANC_MODE)
+        addAction(ACTION_CONVERSATION_DETECTION)
     }
     var externalBroadcastReceiver: BroadcastReceiver? = null
 
@@ -2665,7 +2670,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.d(TAG, "Service started with intent action: ${intent?.action}")
 
-        if (intent?.action == "me.kavishdevar.librepods.RECONNECT_AFTER_REVERSE") {
+        if (intent?.action == ACTION_RECONNECT_AFTER_REVERSE) {
             Log.d(TAG, "reconnect after reversed received, taking over")
             disconnectedBecauseReversed = false
             otherDeviceTookOver = false

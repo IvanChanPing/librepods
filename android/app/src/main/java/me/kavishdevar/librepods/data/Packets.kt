@@ -21,6 +21,7 @@ package me.kavishdevar.librepods.data
 import android.os.Parcelable
 import android.util.Log
 import kotlinx.parcelize.Parcelize
+import me.kavishdevar.librepods.BuildConfig
 
 // TODO: Remove everything but Battery-related stuff
 
@@ -73,18 +74,19 @@ enum class NoiseControlMode {
 
 class AirPodsNotifications {
     companion object {
-        const val AIRPODS_CONNECTED = "me.kavishdevar.librepods.AIRPODS_CONNECTED"
-        const val AIRPODS_L2CAP_CONNECTED = "me.kavishdevar.librepods.AIRPODS_CONNECTED"
-        const val AIRPODS_DATA = "me.kavishdevar.librepods.AIRPODS_DATA"
-        const val EAR_DETECTION_DATA = "me.kavishdevar.librepods.EAR_DETECTION_DATA"
-        const val ANC_DATA = "me.kavishdevar.librepods.ANC_DATA"
-        const val BATTERY_DATA = "me.kavishdevar.librepods.BATTERY_DATA"
-        const val CA_DATA = "me.kavishdevar.librepods.CA_DATA"
-        const val AIRPODS_DISCONNECTED = "me.kavishdevar.librepods.AIRPODS_DISCONNECTED"
-        const val AIRPODS_CONNECTION_DETECTED = "me.kavishdevar.librepods.AIRPODS_CONNECTION_DETECTED"
-        const val DISCONNECT_RECEIVERS = "me.kavishdevar.librepods.DISCONNECT_RECEIVERS"
-        const val EQ_DATA = "me.kavishdevar.librepods.HEADPHONE_ACCOMMODATION"
-        const val AIRPODS_INFORMATION_UPDATED = "me.kavishdevar.librepods.AIRPODS_INFORMATION_UPDATED"
+        private val actionPrefix = BuildConfig.APPLICATION_ID
+        val AIRPODS_CONNECTED = "$actionPrefix.AIRPODS_CONNECTED"
+        val AIRPODS_L2CAP_CONNECTED = "$actionPrefix.AIRPODS_CONNECTED"
+        val AIRPODS_DATA = "$actionPrefix.AIRPODS_DATA"
+        val EAR_DETECTION_DATA = "$actionPrefix.EAR_DETECTION_DATA"
+        val ANC_DATA = "$actionPrefix.ANC_DATA"
+        val BATTERY_DATA = "$actionPrefix.BATTERY_DATA"
+        val CA_DATA = "$actionPrefix.CA_DATA"
+        val AIRPODS_DISCONNECTED = "$actionPrefix.AIRPODS_DISCONNECTED"
+        val AIRPODS_CONNECTION_DETECTED = "$actionPrefix.AIRPODS_CONNECTION_DETECTED"
+        val DISCONNECT_RECEIVERS = "$actionPrefix.DISCONNECT_RECEIVERS"
+        val EQ_DATA = "$actionPrefix.HEADPHONE_ACCOMMODATION"
+        val AIRPODS_INFORMATION_UPDATED = "$actionPrefix.AIRPODS_INFORMATION_UPDATED"
     }
 
     class EarDetection {
