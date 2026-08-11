@@ -39,10 +39,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import me.kavishdevar.librepods.BuildConfig
 import me.kavishdevar.librepods.billing.BillingManager
+import me.kavishdevar.librepods.audio.SpatialAudioMode
+import me.kavishdevar.librepods.audio.AacEldDecoder
+import me.kavishdevar.librepods.audio.PcmClip
+import me.kavishdevar.librepods.audio.PcmPreviewPlayer
 import me.kavishdevar.librepods.bluetooth.AACPManager
 import me.kavishdevar.librepods.bluetooth.AACPManager.Companion.ControlCommandIdentifiers
 import me.kavishdevar.librepods.bluetooth.ATTCCCDHandles
 import me.kavishdevar.librepods.bluetooth.ATTHandles
+import me.kavishdevar.librepods.bluetooth.BLEManager
 import me.kavishdevar.librepods.data.AirPodsInstance
 import me.kavishdevar.librepods.data.AirPodsModels
 import me.kavishdevar.librepods.data.AirPodsNotifications
@@ -56,9 +61,15 @@ import me.kavishdevar.librepods.data.StemAction
 import me.kavishdevar.librepods.data.XposedRemotePrefProvider
 import me.kavishdevar.librepods.health.HealthConnectExportState
 import me.kavishdevar.librepods.health.HealthConnectExportStatus
+import me.kavishdevar.librepods.health.HeartRateSessionState
+import me.kavishdevar.librepods.health.HeartRateZoneConfig
 import me.kavishdevar.librepods.services.AirPodsService
 import me.kavishdevar.librepods.services.HeartRateMonitoringState
 import me.kavishdevar.librepods.services.HeartRateMonitoringStatus
+import me.kavishdevar.librepods.utils.FeatureDiagnostics
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 @Suppress("ArrayInDataClass")
 data class AirPodsUiState(
@@ -84,8 +95,12 @@ data class AirPodsUiState(
 
     val headTrackingActive: Boolean = false,
     val headGesturesEnabled: Boolean = true,
+    val spatialAudioMode: SpatialAudioMode = SpatialAudioMode.OFF,
+    val highResolutionMic: HighResolutionMicState = HighResolutionMicState(),
+    val nearbyAirPods: BLEManager.AirPodsStatus? = null,
 
     val heartRate: HeartRateMonitoringState = HeartRateMonitoringState(),
+    val heartRateSessions: HeartRateSessionState = HeartRateSessionState(),
     val healthConnect: HealthConnectExportState = HealthConnectExportState(),
 
     val eqData: FloatArray = floatArrayOf(),
@@ -109,6 +124,17 @@ data class AirPodsUiState(
     val timeUntilFOSSPremiumExpiry: Long = 0L,
 
     val customEq: CustomEq = CustomEq(1, 50, 50, 50) // disabled
+)
+
+data class HighResolutionMicState(
+    val starting: Boolean = false,
+    val active: Boolean = false,
+    val peak: Float = 0f,
+    val sampleRate: Int = 0,
+    val channelCount: Int = 0,
+    val recording: Boolean = false,
+    val recordedClip: PcmClip? = null,
+    val error: String? = null,
 )
 
 val demoInstance = AirPodsInstance(
@@ -202,6 +228,10 @@ class AirPodsViewModel(
     private lateinit var appContext: Context
     private lateinit var service: AirPodsService
     private lateinit var controlRepo: ControlCommandRepository
+    private val microphoneCaptureLock = Any()
+    private val microphoneCapture = ByteArrayOutputStream()
+    private var microphoneCaptureUntilMillis = 0L
+    private val microphonePreviewPlayer = PcmPreviewPlayer()
 
     var isReady by mutableStateOf(false)
         private set
@@ -218,6 +248,7 @@ class AirPodsViewModel(
         loadSharedPreferences()
         observeAACP()
         observeHeartRate()
+        observeNearbyAirPods()
         loadCurrentStatus()
         loadEq()
         loadATT()
@@ -282,6 +313,8 @@ class AirPodsViewModel(
             controlRepo.remove(id, listener)
         }
         service.aacpManager.customEqCallback = null
+        if (::service.isInitialized) service.stopHighResolutionMicrophone()
+        microphonePreviewPlayer.close()
         appContext.unregisterReceiver(broadcastReceiver)
     }
 
@@ -320,7 +353,8 @@ class AirPodsViewModel(
                 "name" -> loadName()
                 "off_listening_mode", "automatic_ear_detection", "automatic_connection_ctrl_cmd",
                 "head_gestures", "left_long_press_action", "right_long_press_action",
-                "dynamic_end_of_charge", "foss_upgraded", "premium_expiry_time" -> loadSharedPreferences()
+                "dynamic_end_of_charge", "foss_upgraded", "premium_expiry_time",
+                "spatial_audio_mode" -> loadSharedPreferences()
             }
         }
         sharedPreferences.registerOnSharedPreferenceChangeListener(listener)
@@ -470,10 +504,27 @@ class AirPodsViewModel(
 
     private fun observeHeartRate() {
         viewModelScope.launch {
-            combine(service.heartRateState, service.healthConnectState) { heartRate, export ->
-                heartRate to export
-            }.collect { (heartRate, export) ->
-                _uiState.update { it.copy(heartRate = heartRate, healthConnect = export) }
+            combine(
+                service.heartRateState,
+                service.heartRateSessionState,
+                service.healthConnectState,
+            ) { heartRate, sessions, export -> Triple(heartRate, sessions, export) }
+                .collect { (heartRate, sessions, export) ->
+                    _uiState.update {
+                        it.copy(
+                            heartRate = heartRate,
+                            heartRateSessions = sessions,
+                            healthConnect = export,
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun observeNearbyAirPods() {
+        viewModelScope.launch {
+            service.nearbyAirPodsState.collect { nearby ->
+                _uiState.update { it.copy(nearbyAirPods = nearby) }
             }
         }
     }
@@ -485,6 +536,7 @@ class AirPodsViewModel(
                 it.copy(
                     isLocallyConnected = service.isAacpTransportHealthy(),
                     heartRate = service.heartRateState.value,
+                    heartRateSessions = service.heartRateSessionState.value,
                     healthConnect = service.healthConnectState.value,
                     battery = service.getBattery(),
                     ancMode = controlRepo.getValue(ControlCommandIdentifiers.LISTENING_MODE)?.get(0)?.toInt() ?: 1,
@@ -501,6 +553,12 @@ class AirPodsViewModel(
         val automaticConnectionEnabled =
             sharedPreferences.getBoolean("automatic_connection_ctrl_cmd", true)
         val headGesturesEnabled = sharedPreferences.getBoolean("head_gestures", true)
+        val spatialAudioMode = runCatching {
+            SpatialAudioMode.valueOf(
+                sharedPreferences.getString("spatial_audio_mode", SpatialAudioMode.OFF.name)
+                    ?: SpatialAudioMode.OFF.name
+            )
+        }.getOrDefault(SpatialAudioMode.OFF)
         val leftAction = StemAction.valueOf(
             sharedPreferences.getString(
                 "left_long_press_action",
@@ -524,6 +582,7 @@ class AirPodsViewModel(
                 automaticEarDetectionEnabled = automaticEarDetectionEnabled,
                 automaticConnectionEnabled = automaticConnectionEnabled,
                 headGesturesEnabled = headGesturesEnabled,
+                spatialAudioMode = spatialAudioMode,
                 leftAction = leftAction,
                 rightAction = rightAction,
                 vendorIdHook = vendorIdHook,
@@ -663,6 +722,117 @@ class AirPodsViewModel(
         _uiState.update { it.copy(headTrackingActive = false) }
     }
 
+    fun setSpatialAudioMode(mode: SpatialAudioMode) {
+        sharedPreferences.edit { putString("spatial_audio_mode", mode.name) }
+        _uiState.update { it.copy(spatialAudioMode = mode) }
+    }
+
+    fun startHighResolutionMicrophone() {
+        if (!isReady || isDemoMode || _uiState.value.highResolutionMic.starting ||
+            _uiState.value.highResolutionMic.active
+        ) return
+        _uiState.update {
+            it.copy(highResolutionMic = it.highResolutionMic.copy(starting = true, error = null))
+        }
+        viewModelScope.launch {
+            val started = service.startHighResolutionMicrophone(object : AacEldDecoder.Listener {
+                override fun onPcmData(data: ByteArray, sampleRate: Int, channelCount: Int) {
+                    val peak = pcmPeak(data)
+                    val (completedClip, stillRecording) = synchronized(microphoneCaptureLock) {
+                        if (microphoneCaptureUntilMillis == 0L) return@synchronized null to false
+                        val remaining = (MAX_MIC_CAPTURE_BYTES - microphoneCapture.size()).coerceAtLeast(0)
+                        microphoneCapture.write(data, 0, minOf(data.size, remaining))
+                        val completed = if (
+                            System.currentTimeMillis() < microphoneCaptureUntilMillis && remaining > data.size
+                        ) {
+                            null
+                        } else {
+                            PcmClip(microphoneCapture.toByteArray(), sampleRate, channelCount).also {
+                                microphoneCapture.reset()
+                                microphoneCaptureUntilMillis = 0L
+                            }
+                        }
+                        completed to (microphoneCaptureUntilMillis != 0L)
+                    }
+                    _uiState.update { current ->
+                        current.copy(
+                            highResolutionMic = current.highResolutionMic.copy(
+                                active = true,
+                                starting = false,
+                                peak = peak,
+                                sampleRate = sampleRate,
+                                channelCount = channelCount,
+                                recording = stillRecording,
+                                recordedClip = completedClip ?: current.highResolutionMic.recordedClip,
+                            )
+                        )
+                    }
+                }
+
+                override fun onDecoderError(message: String, cause: Throwable?) {
+                    service.stopHighResolutionMicrophone()
+                    FeatureDiagnostics.event(appContext, "mic_decoder_error")
+                    _uiState.update {
+                        it.copy(
+                            highResolutionMic = it.highResolutionMic.copy(
+                                starting = false,
+                                active = false,
+                                recording = false,
+                                error = message,
+                            )
+                        )
+                    }
+                }
+            })
+            if (!started) {
+                FeatureDiagnostics.event(appContext, "mic_start_failed")
+                _uiState.update {
+                    it.copy(highResolutionMic = it.highResolutionMic.copy(starting = false))
+                }
+            }
+        }
+    }
+
+    fun stopHighResolutionMicrophone() {
+        if (!isReady || isDemoMode) return
+        service.stopHighResolutionMicrophone()
+        synchronized(microphoneCaptureLock) {
+            microphoneCapture.reset()
+            microphoneCaptureUntilMillis = 0L
+        }
+        _uiState.update {
+            it.copy(highResolutionMic = it.highResolutionMic.copy(active = false, recording = false, peak = 0f))
+        }
+    }
+
+    fun recordHighResolutionMicrophoneSample() {
+        if (!_uiState.value.highResolutionMic.active) return
+        synchronized(microphoneCaptureLock) {
+            microphoneCapture.reset()
+            microphoneCaptureUntilMillis = System.currentTimeMillis() + MIC_CAPTURE_DURATION_MILLIS
+        }
+        _uiState.update {
+            it.copy(highResolutionMic = it.highResolutionMic.copy(recording = true, recordedClip = null))
+        }
+    }
+
+    fun playHighResolutionMicrophoneSample() {
+        _uiState.value.highResolutionMic.recordedClip?.let(microphonePreviewPlayer::play)
+    }
+
+    private fun pcmPeak(data: ByteArray): Float {
+        if (data.size < 2) return 0f
+        val samples = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        var peak = 0
+        while (samples.hasRemaining()) peak = maxOf(peak, kotlin.math.abs(samples.get().toInt()))
+        return (peak / Short.MAX_VALUE.toFloat()).coerceIn(0f, 1f)
+    }
+
+    private companion object {
+        const val MIC_CAPTURE_DURATION_MILLIS = 5_000L
+        const val MAX_MIC_CAPTURE_BYTES = 1_000_000
+    }
+
     fun setHeartRateMonitoringEnabled(enabled: Boolean) {
         if (!isReady) return
         if (isDemoMode) {
@@ -686,6 +856,21 @@ class AirPodsViewModel(
     fun reconnectAacpForHeartRate() {
         if (!isReady || isDemoMode) return
         service.reconnectAacpForHeartRate()
+    }
+
+    fun startNewHeartRateSession() {
+        if (!isReady || isDemoMode) return
+        service.startNewHeartRateSession()
+    }
+
+    fun finishHeartRateWorkout() {
+        if (!isReady || isDemoMode) return
+        service.finishHeartRateWorkout()
+    }
+
+    fun setHeartRateZoneConfig(upperBounds: List<Int>?) {
+        if (!isReady || isDemoMode) return
+        service.setHeartRateZoneConfig(upperBounds?.let(::HeartRateZoneConfig))
     }
 
     fun refreshHealthConnectExportState() {

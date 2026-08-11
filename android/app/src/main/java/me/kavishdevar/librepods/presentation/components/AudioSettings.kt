@@ -23,6 +23,7 @@ package me.kavishdevar.librepods.presentation.components
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import me.kavishdevar.librepods.R
+import me.kavishdevar.librepods.audio.SpatialAudioMode
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 @Composable
@@ -44,12 +45,19 @@ fun AudioSettings(
 
     navigateToAdaptiveStrength: () -> Unit,
     navigateToEqualizer: () -> Unit,
+    navigateToSpatialAudio: () -> Unit,
+    spatialAudioMode: SpatialAudioMode,
 
     vendorIdHook: Boolean,
     isPremium: Boolean
 ) {
-    if (adaptiveVolumeCapability || conversationalAwarenessCapability || loudSoundReductionCapability || adaptiveAudioCapability) {
+    if (adaptiveVolumeCapability || conversationalAwarenessCapability || loudSoundReductionCapability || adaptiveAudioCapability || customEqCapability) {
         StyledList(title = stringResource(R.string.audio)) {
+            StyledListItem(
+                name = "Spatial Audio",
+                description = spatialAudioMode.label,
+                onClick = navigateToSpatialAudio,
+            )
             if (adaptiveVolumeCapability) {
                 StyledToggle(
                     label = stringResource(R.string.personalized_volume),

@@ -60,6 +60,7 @@ import me.kavishdevar.librepods.health.HealthConnectExportState
 import me.kavishdevar.librepods.health.HealthConnectExportStatus
 import me.kavishdevar.librepods.health.HealthConnectHeartRateExporter
 import me.kavishdevar.librepods.presentation.components.HeartRateStatusChip
+import me.kavishdevar.librepods.presentation.components.HeartRateAnalytics
 import me.kavishdevar.librepods.presentation.components.StyledSwitch
 import me.kavishdevar.librepods.presentation.components.StyledToggle
 import me.kavishdevar.librepods.presentation.components.rememberHeartRateSampleIsDisplayable
@@ -113,14 +114,22 @@ fun HeartRateTestScreen(viewModel: AirPodsViewModel) {
     ) {
         Spacer(modifier = Modifier.height(topPadding))
 
-        HeartRateSummaryCard(
-            state = heartRate,
-            sampleIsDisplayable = sampleIsDisplayable,
-            onReconnectAacp = viewModel::reconnectAacpForHeartRate,
-            onMonitoringChanged = viewModel::setHeartRateMonitoringEnabled
+        HeartRateAnalytics(
+            monitoring = heartRate,
+            sessions = state.heartRateSessions,
+            onStartSession = viewModel::startNewHeartRateSession,
+            onFinishWorkout = viewModel::finishHeartRateWorkout,
+            onSetZoneBounds = viewModel::setHeartRateZoneConfig,
         )
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(24.dp))
+
+        Text(
+            text = "Data & settings",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+        )
 
         HealthConnectControls(
             state = healthConnect,
@@ -138,24 +147,6 @@ fun HeartRateTestScreen(viewModel: AirPodsViewModel) {
             },
             onDetailedSamplesChanged = viewModel::setHealthConnectDetailedSamples
         )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Text(
-            text = "Recent samples",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
-        )
-
-        Text(
-            text = formatGraphSummary(heartRate.samples),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
-        )
-
-        HeartRateGraph(samples = heartRate.samples)
 
         Spacer(modifier = Modifier.height(bottomPadding))
     }

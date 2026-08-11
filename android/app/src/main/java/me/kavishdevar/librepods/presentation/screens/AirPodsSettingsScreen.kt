@@ -115,6 +115,7 @@ import me.kavishdevar.librepods.presentation.components.HeartRateCard
 import me.kavishdevar.librepods.presentation.components.MaterialButtonStyle
 import me.kavishdevar.librepods.presentation.components.NoiseControlSettings
 import me.kavishdevar.librepods.presentation.components.PressAndHoldSettings
+import me.kavishdevar.librepods.presentation.components.SpatialAudioQuickControl
 import me.kavishdevar.librepods.presentation.components.StyledButton
 import me.kavishdevar.librepods.presentation.components.StyledListItem
 import me.kavishdevar.librepods.presentation.components.StyledToggle
@@ -146,7 +147,8 @@ fun AirPodsSettingsRoute(
     navigateToTroubleshooting: () -> Unit,
     navigateToCallControlScreen: (action: String) -> Unit,
     navigateToMicrophoneSettings: () -> Unit,
-    navigateToHeartRateTest: () -> Unit
+    navigateToHeartRateTest: () -> Unit,
+    navigateToSpatialAudio: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsState()
 
@@ -193,9 +195,11 @@ fun AirPodsSettingsRoute(
             navigateToCallControlScreen = navigateToCallControlScreen,
             navigateToMicrophoneSettings = navigateToMicrophoneSettings,
             navigateToHeartRateTest = navigateToHeartRateTest,
+            navigateToSpatialAudio = navigateToSpatialAudio,
 
             setHeartRateMonitoringEnabled = viewModel::setHeartRateMonitoringEnabled,
             reconnectAacpForHeartRate = viewModel::reconnectAacpForHeartRate,
+            setSpatialAudioMode = viewModel::setSpatialAudioMode,
 
             activateDemoMode = viewModel::activateDemoMode,
             reconnectFromSavedMac = viewModel::reconnectFromSavedMac
@@ -239,9 +243,11 @@ fun AirPodsSettingsScreen(
         navigateToCallControlScreen: (action: String) -> Unit,
         navigateToMicrophoneSettings: () -> Unit,
         navigateToHeartRateTest: () -> Unit,
+        navigateToSpatialAudio: () -> Unit,
 
         setHeartRateMonitoringEnabled: (Boolean) -> Unit,
         reconnectAacpForHeartRate: () -> Unit,
+        setSpatialAudioMode: (me.kavishdevar.librepods.audio.SpatialAudioMode) -> Unit,
 
         activateDemoMode: () -> Unit,
         reconnectFromSavedMac: () -> Unit,
@@ -323,6 +329,14 @@ fun AirPodsSettingsScreen(
                     batteryList = state.battery,
                     budsRes = state.instance?.model?.budsRes ?: R.drawable.airpods_pro_2_buds,
                     caseRes = state.instance?.model?.caseRes ?: R.drawable.airpods_pro_2_case
+                )
+            }
+            item(key = "spatial_audio_quick") {
+                Spacer(modifier = Modifier.height(12.dp))
+                SpatialAudioQuickControl(
+                    mode = state.spatialAudioMode,
+                    onModeChanged = setSpatialAudioMode,
+                    onOpenSettings = navigateToSpatialAudio,
                 )
             }
             item(key = "spacer_battery") {
@@ -509,6 +523,8 @@ fun AirPodsSettingsScreen(
                     },
                     navigateToAdaptiveStrength = navigateToAdaptiveStrength,
                     navigateToEqualizer = navigateToEqualizer,
+                    navigateToSpatialAudio = navigateToSpatialAudio,
+                    spatialAudioMode = state.spatialAudioMode,
                     vendorIdHook = state.vendorIdHook,
                     isPremium = state.isPremium
                 )
@@ -992,9 +1008,11 @@ fun AirPodsSettingsScreenPreviewApple() {
                 navigateToCallControlScreen = {},
                 navigateToMicrophoneSettings = {},
                 navigateToHeartRateTest = {},
+                navigateToSpatialAudio = {},
 
                 setHeartRateMonitoringEnabled = {},
                 reconnectAacpForHeartRate = {},
+                setSpatialAudioMode = {},
 
                 activateDemoMode = {},
                 reconnectFromSavedMac = {}
@@ -1043,9 +1061,11 @@ fun AirPodsSettingsScreenPreviewMaterial() {
                 navigateToCallControlScreen = {},
                 navigateToMicrophoneSettings = {},
                 navigateToHeartRateTest = {},
+                navigateToSpatialAudio = {},
 
                 setHeartRateMonitoringEnabled = {},
                 reconnectAacpForHeartRate = {},
+                setSpatialAudioMode = {},
 
                 activateDemoMode = {},
                 reconnectFromSavedMac = {}

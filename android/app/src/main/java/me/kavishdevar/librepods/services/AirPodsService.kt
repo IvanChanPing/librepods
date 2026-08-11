@@ -85,9 +85,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import me.kavishdevar.librepods.BuildConfig
 import me.kavishdevar.librepods.MainActivity
 import me.kavishdevar.librepods.R
+import me.kavishdevar.librepods.audio.AacEldDecoder
+import me.kavishdevar.librepods.audio.AacEldPacketParser
 import me.kavishdevar.librepods.bluetooth.AACPManager
 import me.kavishdevar.librepods.bluetooth.AACPManager.Companion.StemPressType
 import me.kavishdevar.librepods.bluetooth.ATTHandles
@@ -109,12 +112,16 @@ import me.kavishdevar.librepods.data.XposedRemotePrefProvider
 import me.kavishdevar.librepods.data.isHeadTrackingData
 import me.kavishdevar.librepods.health.HealthConnectExportState
 import me.kavishdevar.librepods.health.HealthConnectHeartRateExporter
+import me.kavishdevar.librepods.health.HeartRateSessionRepository
+import me.kavishdevar.librepods.health.HeartRateSessionState
+import me.kavishdevar.librepods.health.HeartRateZoneConfig
 import me.kavishdevar.librepods.presentation.overlays.IslandType
 import me.kavishdevar.librepods.presentation.overlays.IslandWindow
 import me.kavishdevar.librepods.presentation.overlays.PopupWindow
 import me.kavishdevar.librepods.presentation.widgets.BatteryWidget
 import me.kavishdevar.librepods.presentation.widgets.NoiseControlWidget
 import me.kavishdevar.librepods.utils.GestureDetector
+import me.kavishdevar.librepods.utils.FeatureDiagnostics
 import me.kavishdevar.librepods.utils.HeadTracking
 import me.kavishdevar.librepods.utils.MediaController
 import me.kavishdevar.librepods.utils.SystemApisUtils
@@ -170,6 +177,9 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     var cameraActive = false
     private var disconnectedBecauseReversed = false
     private var otherDeviceTookOver = false
+    @Volatile
+    private var highResolutionMicDecoder: AacEldDecoder? = null
+    private var conversationDetectionBeforeMic: Byte? = null
 
     data class ServiceConfig(
         var deviceName: String = "AirPods",
@@ -260,6 +270,10 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     val heartRateState: StateFlow<HeartRateMonitoringState>
         get() = heartRateMonitor.state
 
+    private lateinit var heartRateSessions: HeartRateSessionRepository
+    val heartRateSessionState: StateFlow<HeartRateSessionState>
+        get() = heartRateSessions.state
+
     private lateinit var heartRateExporter: HealthConnectHeartRateExporter
     val healthConnectState: StateFlow<HealthConnectExportState>
         get() = heartRateExporter.state
@@ -267,9 +281,13 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     private var handleIncomingCallOnceConnected = false
 
     lateinit var bleManager: BLEManager
+    private val _nearbyAirPodsState = MutableStateFlow<BLEManager.AirPodsStatus?>(null)
+    val nearbyAirPodsState: StateFlow<BLEManager.AirPodsStatus?> = _nearbyAirPodsState
 
     companion object {
         private const val HEART_RATE_MONITORING_PREFERENCE = "heart_rate_monitoring_enabled"
+        private const val FIND_MY_NOTIFICATION_CHANNEL = "find_my_alerts"
+        private const val FIND_MY_NOTIFICATION_ID = 7218
         private const val HEART_RATE_AACP_RESET_QUIET_PERIOD_MILLIS = 3_000L
         private const val AACP_INITIAL_RESPONSE_TIMEOUT_MILLIS = 12_000L
         private const val AACP_IDLE_PROBE_INTERVAL_MILLIS = 60_000L
@@ -289,6 +307,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         override fun onDeviceStatusChanged(
             device: BLEManager.AirPodsStatus, previousStatus: BLEManager.AirPodsStatus?
         ) {
+            _nearbyAirPodsState.value = device
             if (device.connectionState == "Disconnected" && BluetoothConnectionManager.aacpSocket?.isConnected != true) { // should never happen unless android messes up and sends us a stale broadcast
                 Log.d(TAG, "Seems no device has taken over, we will.")
                 val bluetoothManager = getSystemService(BluetoothManager::class.java)
@@ -321,6 +340,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
 
         override fun onBroadcastFromNewAddress(device: BLEManager.AirPodsStatus) {
+            _nearbyAirPodsState.value = device
             Log.d(TAG, "New address detected")
             updateHeartRateWearState(
                 leftInEar = device.isLeftInEar,
@@ -399,11 +419,46 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
 
         override fun onDeviceDisappeared() {
+            if (_nearbyAirPodsState.value != null) showFindMySeparationAlert()
+            _nearbyAirPodsState.value = null
             Log.d(TAG, "All disappeared")
             updateNotificationContent(
                 false
             )
         }
+    }
+
+    private fun showFindMySeparationAlert() {
+        if (!getSharedPreferences("find_my", MODE_PRIVATE).getBoolean("separation_alerts", false)) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(
+                FIND_MY_NOTIFICATION_CHANNEL,
+                "Find My alerts",
+                NotificationManager.IMPORTANCE_HIGH,
+            )
+        )
+        val openApp = PendingIntent.getActivity(
+            this,
+            FIND_MY_NOTIFICATION_ID,
+            packageManager.getLaunchIntentForPackage(packageName)
+                ?: Intent(Intent.ACTION_MAIN).setPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        manager.notify(
+            FIND_MY_NOTIFICATION_ID,
+            NotificationCompat.Builder(this, FIND_MY_NOTIFICATION_CHANNEL)
+                .setSmallIcon(R.drawable.airpods)
+                .setContentTitle("AirPods may have been left behind")
+                .setContentText("The verified AirPods Bluetooth signal disappeared.")
+                .setContentIntent(openApp)
+                .setAutoCancel(true)
+                .build(),
+        )
+        FeatureDiagnostics.event(this, "find_my_separation_alert_sent")
     }
 
     fun isBluetoothSocketExempted(): Boolean {
@@ -430,6 +485,10 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         _packetLogsFlow.value = inMemoryLogs.toSet()
 
         sharedPreferences = getSharedPreferences("settings", MODE_PRIVATE)
+        heartRateSessions = HeartRateSessionRepository(
+            preferences = getSharedPreferences("heart_rate_sessions", MODE_PRIVATE),
+            scope = heartRateScope,
+        )
         heartRateExporter = HealthConnectHeartRateExporter(
             context = applicationContext,
             sharedPreferences = sharedPreferences,
@@ -467,6 +526,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             sendStop = { aacpManager.sendHeartRateStopFrame() },
             requestTransportRecovery = ::requestAutomaticAacpRecoveryForHeartRate,
             onPublishedSample = { sample ->
+                heartRateSessions.onSample(sample)
                 heartRateExporter.enqueue(
                     sample = sample,
                     deviceModel = config.airpodsModelNumber.ifBlank { config.deviceName }
@@ -1190,6 +1250,10 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
             override fun onHeartRateReceived(sample: HeartRateSample) {
                 heartRateMonitor.onValidatedSample(sample)
+            }
+
+            override fun onAudioStreamReceived(packet: ByteArray) {
+                highResolutionMicDecoder?.offer(packet)
             }
 
             override fun onProximityKeysReceived(proximityKeys: ByteArray) {
@@ -3024,7 +3088,8 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
                     while (isCurrentAacpConnection(socket, connectionGeneration)) {
                         try {
-                            val buffer = ByteArray(1024)
+                            // Microphone SDUs can exceed 1 KiB; SOCK_SEQPACKET truncates short reads.
+                            val buffer = ByteArray(4096)
                             val bytesRead = it.inputStream.read(buffer)
                             var data: ByteArray
                             if (bytesRead > 0) {
@@ -3033,22 +3098,26 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                                 }
                                 noteAacpPacketReceived(socket, device)
                                 data = buffer.copyOfRange(0, bytesRead)
-                                sendBroadcast(Intent(AirPodsNotifications.AIRPODS_DATA).apply {
-                                    putExtra("data", buffer.copyOfRange(0, bytesRead))
-                                    setPackage(packageName)
-                                })
-                                val bytes = buffer.copyOfRange(0, bytesRead)
+                                val isAudioPacket = AacEldPacketParser.isAudioPacket(data)
+                                if (!isAudioPacket) {
+                                    sendBroadcast(Intent(AirPodsNotifications.AIRPODS_DATA).apply {
+                                        putExtra("data", data)
+                                        setPackage(packageName)
+                                    })
+                                }
 //                                    CrossDevice.sendReceivedPacket(bytes)
-                                updateNotificationContent(
-                                    true,
-                                    sharedPreferences.getString("name", device.name),
-                                    batteryNotification.getBattery()
-                                )
+                                if (!isAudioPacket) {
+                                    updateNotificationContent(
+                                        true,
+                                        sharedPreferences.getString("name", device.name),
+                                        batteryNotification.getBattery()
+                                    )
+                                }
 
                                 val suppressRawPacketLogging = aacpManager.receivePacket(data)
 
-                                if (!suppressRawPacketLogging && !isHeadTrackingData(data)) {
-                                    val formattedHex = bytes.joinToString(" ") { "%02X".format(it) }
+                                if (!isAudioPacket && !suppressRawPacketLogging && !isHeadTrackingData(data)) {
+                                    val formattedHex = data.joinToString(" ") { "%02X".format(it) }
                                     Log.d("AirPodsData", "Data received: $formattedHex")
                                     logPacket(data, "AirPods")
                                 }
@@ -3164,6 +3233,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         source: String,
         expectedSocket: BluetoothSocket?
     ): Boolean {
+        stopHighResolutionMicrophone(sendStopPacket = false)
         val aacpSocketToClose: BluetoothSocket?
         val attSocketToClose: BluetoothSocket?
         val livenessJobToCancel: Job?
@@ -3662,6 +3732,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     @SuppressLint("MissingPermission")
     override fun onDestroy() {
+        stopHighResolutionMicrophone()
         clearPacketLogs()
         Log.d(TAG, "Service stopped is being destroyed for some reason!")
 
@@ -3696,6 +3767,7 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             telephonyManager.unregisterTelephonyCallback(phoneStateListener)
         }
         stopHeartRateMonitoring()
+        if (::heartRateSessions.isInitialized) heartRateSessions.stopNow(pauseRecording = true)
         if (::heartRateExporter.isInitialized) {
             runBlocking { heartRateExporter.closeAndFlush() }
         }
@@ -3725,9 +3797,27 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     fun setHeartRateMonitoringEnabled(enabled: Boolean) {
         sharedPreferences.edit { putBoolean(HEART_RATE_MONITORING_PREFERENCE, enabled) }
-        if (!enabled && ::heartRateExporter.isInitialized) heartRateExporter.flushAsync()
+        if (!enabled) {
+            if (::heartRateExporter.isInitialized) heartRateExporter.flushAsync()
+            if (::heartRateSessions.isInitialized) heartRateSessions.stopNow(pauseRecording = true)
+        } else if (::heartRateSessions.isInitialized && heartRateSessions.state.value.recordingPaused) {
+            heartRateSessions.startNewSession()
+        }
         heartRateMonitor.setEnabled(enabled)
     }
+
+    fun startNewHeartRateSession() {
+        heartRateSessions.startNewSession()
+        FeatureDiagnostics.event(this, "heart_session_started")
+    }
+
+    fun finishHeartRateWorkout() {
+        heartRateSessions.finishWorkout()
+        FeatureDiagnostics.event(this, "heart_workout_finished")
+    }
+
+    fun setHeartRateZoneConfig(config: HeartRateZoneConfig?) =
+        heartRateSessions.setZoneConfig(config)
 
     private fun startHeartRateMonitoringIfEnabled() {
         if (::heartRateMonitor.isInitialized) heartRateMonitor.startIfPossible()
@@ -3850,7 +3940,70 @@ class AirPodsService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     private fun handleHeartRateDisconnected() {
         if (::heartRateExporter.isInitialized) heartRateExporter.flushAsync()
+        if (::heartRateSessions.isInitialized) heartRateSessions.stopNow(pauseRecording = false)
         stopHeartRateMonitoring(sendStopFrame = false)
+    }
+
+    /**
+     * Starts the AirPods AAC-ELD microphone and delivers mono PCM on a worker thread.
+     * This stream belongs to LibrePods; Android does not publish it as a system microphone.
+     */
+    suspend fun startHighResolutionMicrophone(listener: AacEldDecoder.Listener): Boolean =
+        withContext(Dispatchers.IO) { startHighResolutionMicrophoneBlocking(listener) }
+
+    @Synchronized
+    private fun startHighResolutionMicrophoneBlocking(listener: AacEldDecoder.Listener): Boolean {
+        if (highResolutionMicDecoder != null) return false
+        if (BluetoothConnectionManager.aacpSocket?.isConnected != true) {
+            listener.onDecoderError("AirPods AACP socket is not connected")
+            return false
+        }
+
+        val decoder = AacEldDecoder(listener)
+        if (!decoder.start()) return false
+
+        highResolutionMicDecoder = decoder
+        conversationDetectionBeforeMic = aacpManager.getControlCommandStatus(
+            AACPManager.Companion.ControlCommandIdentifiers.CONVERSATION_DETECT_CONFIG,
+        )?.value?.firstOrNull()
+        conversationDetectionBeforeMic?.let { current ->
+            if (current != 0x02.toByte()) {
+                aacpManager.sendControlCommand(
+                    AACPManager.Companion.ControlCommandIdentifiers.CONVERSATION_DETECT_CONFIG.value,
+                    false,
+                )
+            }
+        }
+
+        if (!aacpManager.sendStartAudioStream()) {
+            stopHighResolutionMicrophone(sendStopPacket = false)
+            listener.onDecoderError("Could not send the AirPods microphone start packet")
+            return false
+        }
+        return true
+    }
+
+    @Synchronized
+    fun stopHighResolutionMicrophone() {
+        stopHighResolutionMicrophone(sendStopPacket = true)
+    }
+
+    private fun stopHighResolutionMicrophone(sendStopPacket: Boolean) {
+        val decoder = highResolutionMicDecoder ?: return
+        highResolutionMicDecoder = null
+        if (sendStopPacket && BluetoothConnectionManager.aacpSocket?.isConnected == true) {
+            aacpManager.sendStopAudioStream()
+        }
+        decoder.close()
+        conversationDetectionBeforeMic?.let { previous ->
+            if (BluetoothConnectionManager.aacpSocket?.isConnected == true) {
+                aacpManager.sendControlCommand(
+                    AACPManager.Companion.ControlCommandIdentifiers.CONVERSATION_DETECT_CONFIG.value,
+                    byteArrayOf(previous),
+                )
+            }
+        }
+        conversationDetectionBeforeMic = null
     }
 
     var isHeadTrackingActive = false

@@ -105,7 +105,8 @@ fun AppSettingsScreen(
     navigateToPurchase: () -> Unit,
     navigateToTroubleshooting: () -> Unit,
     navigateToOpenSourceLicenses: () -> Unit,
-    navigateToReleaseNotesScreen: () -> Unit
+    navigateToReleaseNotesScreen: () -> Unit,
+    navigateToFindMy: () -> Unit,
 ) {
     val context = LocalContext.current
     val scrollState = rememberScrollState()
@@ -184,6 +185,16 @@ fun AppSettingsScreen(
                 )
             }
         }
+
+        StyledList(title = "Devices") {
+            StyledListItem(
+                name = "Find My",
+                description = "Map, Find Nearby, and separation alerts",
+                onClick = navigateToFindMy,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
 
         StyledToggle(
             title = stringResource(R.string.appearance),

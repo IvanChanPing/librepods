@@ -23,6 +23,9 @@ sealed interface Screen: NavKey {
     data object AppSettings: Screen
 
     @Serializable
+    data object FindMy: Screen
+
+    @Serializable
     data object Troubleshooting: Screen
 
     @Serializable
@@ -30,6 +33,9 @@ sealed interface Screen: NavKey {
 
     @Serializable
     data object HeartRateTest: Screen
+
+    @Serializable
+    data object SpatialAudio: Screen
 
     @Serializable
     data object Accessibility: Screen

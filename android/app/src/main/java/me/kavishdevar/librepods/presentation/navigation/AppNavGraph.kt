@@ -23,6 +23,7 @@ import me.kavishdevar.librepods.presentation.screens.AirPodsSettingsRoute
 import me.kavishdevar.librepods.presentation.screens.AppSettingsScreen
 import me.kavishdevar.librepods.presentation.screens.CallControlScreen
 import me.kavishdevar.librepods.presentation.screens.EqualizerRoute
+import me.kavishdevar.librepods.presentation.screens.FindMyScreen
 import me.kavishdevar.librepods.presentation.screens.HeadTrackingScreen
 import me.kavishdevar.librepods.presentation.screens.HeartRateTestScreen
 import me.kavishdevar.librepods.presentation.screens.HearingAidAdjustmentsScreen
@@ -35,6 +36,7 @@ import me.kavishdevar.librepods.presentation.screens.OpenSourceLicensesScreen
 import me.kavishdevar.librepods.presentation.screens.PurchaseScreen
 import me.kavishdevar.librepods.presentation.screens.ReleaseNotesScreen
 import me.kavishdevar.librepods.presentation.screens.RenameScreen
+import me.kavishdevar.librepods.presentation.screens.SpatialAudioScreen
 import me.kavishdevar.librepods.presentation.screens.TransparencySettingsScreen
 import me.kavishdevar.librepods.presentation.screens.TroubleshootingScreen
 import me.kavishdevar.librepods.presentation.screens.UpdateHearingTestRoute
@@ -113,6 +115,7 @@ fun AppNavGraph(
                                 navigateToCallControlScreen = { navigate(Screen.CallControl(it)) },
                                 navigateToMicrophoneSettings = { navigate(Screen.MicrophoneSettings) },
                                 navigateToHeartRateTest = { navigate(Screen.HeartRateTest) },
+                                navigateToSpatialAudio = { navigate(Screen.SpatialAudio) },
                             )
                         }
 
@@ -130,8 +133,18 @@ fun AppNavGraph(
                                 navigateToPurchase = ::navigateToPurchase,
                                 navigateToTroubleshooting = { navigate(Screen.Troubleshooting) },
                                 navigateToOpenSourceLicenses = { navigate(Screen.OpenSourceLicenses) },
-                                navigateToReleaseNotesScreen = { navigate(Screen.ReleaseNotes) }
+                                navigateToReleaseNotesScreen = { navigate(Screen.ReleaseNotes) },
+                                navigateToFindMy = { navigate(Screen.FindMy) },
                             )
+                        }
+
+                    Screen.FindMy ->
+                        NavEntry(screen) {
+                            if (!airPodsViewModel.isReady) {
+                                LoadingScreen()
+                            } else {
+                                FindMyScreen(airPodsViewModel)
+                            }
                         }
 
                     Screen.Troubleshooting ->
@@ -149,6 +162,15 @@ fun AppNavGraph(
                         NavEntry(screen) {
                             if (!airPodsViewModel.isReady) LoadingScreen()
                             HeartRateTestScreen(airPodsViewModel)
+                        }
+
+                    Screen.SpatialAudio ->
+                        NavEntry(screen) {
+                            if (!airPodsViewModel.isReady) {
+                                LoadingScreen()
+                            } else {
+                                SpatialAudioScreen(airPodsViewModel)
+                            }
                         }
 
                     Screen.Accessibility ->

@@ -45,6 +45,7 @@ class BLEManager(private val context: Context) {
 
     data class AirPodsStatus(
         val address: String,
+        val rssi: Int? = null,
         val lastSeen: Long = System.currentTimeMillis(),
         val paired: Boolean = false,
         val model: String = "Unknown",
@@ -276,9 +277,9 @@ class BLEManager(private val context: Context) {
             val encryptionKey = getEncryptionKeyFromPreferences()
             val decryptedData = if (encryptionKey != null) decryptLastBytes(manufacturerData, encryptionKey) else null
             val parsedStatus = if (decryptedData != null && decryptedData.size == 16) {
-                parseProximityMessageWithDecryption(address, manufacturerData, decryptedData)
+                parseProximityMessageWithDecryption(address, result.rssi, manufacturerData, decryptedData)
             } else {
-                parseProximityMessage(address, manufacturerData)
+                parseProximityMessage(address, result.rssi, manufacturerData)
             }
 
             val previousStatus = deviceStatusMap[address]
@@ -332,7 +333,7 @@ class BLEManager(private val context: Context) {
         }
     }
 
-    private fun parseProximityMessageWithDecryption(address: String, data: ByteArray, decrypted: ByteArray): AirPodsStatus {
+    private fun parseProximityMessageWithDecryption(address: String, rssi: Int, data: ByteArray, decrypted: ByteArray): AirPodsStatus {
         val paired = data[2].toInt() == 1
         val modelId = ((data[3].toInt() and 0xFF) shl 8) or (data[4].toInt() and 0xFF)
         val model = modelNames[modelId] ?: "Unknown ($modelId)"
@@ -372,6 +373,7 @@ class BLEManager(private val context: Context) {
 
         return AirPodsStatus(
             address = address,
+            rssi = rssi,
             lastSeen = System.currentTimeMillis(),
             paired = paired,
             model = model,
@@ -430,7 +432,7 @@ class BLEManager(private val context: Context) {
         }
     }
 
-    private fun parseProximityMessage(address: String, data: ByteArray): AirPodsStatus {
+    private fun parseProximityMessage(address: String, rssi: Int, data: ByteArray): AirPodsStatus {
         val paired = data[2].toInt() == 1
         val modelId = ((data[3].toInt() and 0xFF) shl 8) or (data[4].toInt() and 0xFF)
         val model = modelNames[modelId] ?: "Unknown ($modelId)"
@@ -472,6 +474,7 @@ class BLEManager(private val context: Context) {
 
         return AirPodsStatus(
             address = address,
+            rssi = rssi,
             lastSeen = System.currentTimeMillis(),
             paired = paired,
             model = model,
