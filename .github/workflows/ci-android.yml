@@ -1,5 +1,5 @@
-# IvanChanPing/librepods intentionally produces a FOSS debug APK without
-# release-signing secrets. Other repositories retain the signed release flow.
+# IvanChanPing/librepods publishes a FOSS debug prerelease without release-signing
+# secrets. Other repositories retain the signed release and Discord flow.
 name: Android CI
 
 on:
@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       short_sha: ${{ steps.vars.outputs.short_sha }}
+      full_sha: ${{ steps.vars.outputs.full_sha }}
       app_version: ${{ steps.version.outputs.app_version }}
     steps:
       - uses: actions/checkout@v4
@@ -68,7 +69,9 @@ jobs:
         id: version
         run: echo "app_version=$(grep 'appVersionName =' android/app/build.gradle.kts | sed 's/.*= "\(.*\)"/\1/')" >> $GITHUB_OUTPUT
       - id: vars
-        run: echo "short_sha=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+        run: |
+          echo "short_sha=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+          echo "full_sha=$(git rev-parse HEAD)" >> $GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request' && github.repository != 'IvanChanPing/librepods'
         with:
@@ -104,6 +107,38 @@ jobs:
         with:
           name: release-bundle
           path: release/*.aab
+
+  fork-release:
+    if: github.repository == 'IvanChanPing/librepods' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk-debug
+          path: artifacts/apk-debug
+      - name: Name fork APK
+        run: |
+          mv artifacts/apk-debug/app-foss-debug.apk \
+            "artifacts/apk-debug/LibrePods-FOSS-v${{ needs.build.outputs.app_version }}-${{ needs.build.outputs.short_sha }}-debug.apk"
+      - name: Publish fork debug prerelease
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="nightly-${{ needs.build.outputs.short_sha }}"
+          APK="artifacts/apk-debug/LibrePods-FOSS-v${{ needs.build.outputs.app_version }}-${{ needs.build.outputs.short_sha }}-debug.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+          else
+            gh release create "$TAG" "$APK" \
+              --target "${{ needs.build.outputs.full_sha }}" \
+              --title "LibrePods FOSS debug ${{ needs.build.outputs.short_sha }}" \
+              --notes "CI debug-signed FOSS build from commit ${{ needs.build.outputs.full_sha }}. This is not signed with the upstream production key, so Android may require uninstalling a differently signed build before installation." \
+              --prerelease
+          fi
 
   release:
     if: github.event_name == 'push' && github.repository != 'IvanChanPing/librepods'

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-08-14 — Publish fork debug releases
+
+- Added a fork-only GitHub Actions release job that publishes each `main` push or manually dispatched FOSS debug APK as a clearly labeled nightly prerelease.
+- Kept upstream signed artifacts and Discord publication unchanged, and tied each fork release tag to the exact commit built by CI.
+- Made same-commit reruns replace the existing asset instead of failing, and documented that fork assets use CI debug signing and may not update over builds signed with a different key.
+
 ## 2026-08-11 — Fork APK workflow
 
 - Updated `.github/workflows/ci-android.yml` so `IvanChanPing/librepods` builds and uploads the FOSS debug APK on pushes, pull requests, and manual dispatches without requiring upstream release-signing secrets.
