@@ -127,6 +127,7 @@ jobs:
       - name: Publish fork debug prerelease
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           TAG="nightly-${{ needs.build.outputs.short_sha }}"
           APK="artifacts/apk-debug/LibrePods-FOSS-v${{ needs.build.outputs.app_version }}-${{ needs.build.outputs.short_sha }}-debug.apk"
